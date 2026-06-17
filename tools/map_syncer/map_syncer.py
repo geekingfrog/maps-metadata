@@ -72,7 +72,7 @@ class MQTTConfig:
     password: Optional[str]
 
 
-def fetch_live_maps(url: str) -> List[LiveMapEntry]:
+def fetch_live_maps(url: str, limit: int | None = None) -> List[LiveMapEntry]:
     """Fetches live maps list from given URL and parses it."""
 
     req = urllib.request.Request(
@@ -86,10 +86,17 @@ def fetch_live_maps(url: str) -> List[LiveMapEntry]:
     with urllib.request.urlopen(req) as res:
         # We assume that read url is well typed according to json schema
         data: List[Dict[str, str]] = json.loads(res.read().decode())
-        return [
-            LiveMapEntry(d["springName"], d["fileName"], d["downloadURL"], d["md5"])
-            for d in data
-        ]
+        result = sorted(
+            [
+                LiveMapEntry(d["springName"], d["fileName"], d["downloadURL"], d["md5"])
+                for d in data
+            ],
+            key=lambda m: m.spring_name,
+        )
+        if limit is not None:
+            logging.info("Limiting maps to the first %s", limit)
+            result = result[:limit]
+        return result
 
 
 def send_healthcheck(url: str, timeout: float = 5000) -> None:
@@ -129,8 +136,10 @@ def md5_match(file_path: Path, expected_md5: str) -> bool:
     return hasher.hexdigest() == expected_md5
 
 
-def sync_files(directory: Path, url: str, delete_after: int) -> None:
-    live_maps = fetch_live_maps(url)
+def sync_files(
+    directory: Path, url: str, delete_after: int, limit: int | None = None
+) -> None:
+    live_maps = fetch_live_maps(url, limit)
 
     # Download the maps that are not in the directory
     for map_info in live_maps:
@@ -287,6 +296,7 @@ def polling_sync(
     delete_after: int,
     sync_trigger: SyncQueue,
     healthcheck_url: Optional[str] = None,
+    limit: int | None = None,
 ) -> None:
     """Syncs maps in a loop triggered by queue until STOP is received."""
 
@@ -305,7 +315,7 @@ def polling_sync(
         logging.info("Syncing maps (%s)", msg)
         try:
             start = time.time()
-            sync_files(directory, url, delete_after)
+            sync_files(directory, url, delete_after, limit)
             logging.info("Synced maps in %f seconds", time.time() - start)
             if healthcheck_url is not None:
                 send_healthcheck(healthcheck_url)
@@ -397,6 +407,13 @@ def main(argv: List[str]) -> None:
         ),
         default=None,
     )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="LIMIT",
+        help="if you only want to download the first n maps (ordered by spring name)",
+    )
     args = parser.parse_args(args=argv[1:])
     logging.basicConfig(level=getattr(logging, args.log_level))  # type: ignore
 
@@ -422,6 +439,7 @@ def main(argv: List[str]) -> None:
             cast(int, args.delete_after),
             sync_trigger,
             cast(Optional[str], args.healthcheck_url),
+            limit=args.limit,
         )
 
 

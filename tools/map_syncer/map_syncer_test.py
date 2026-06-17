@@ -39,6 +39,7 @@ def test_main_default_args(mocker: MockerFixture) -> None:
         map_syncer.DEFAULT_DELETE_AFTER,
         ANY_SYNC_QUEUE,
         None,
+        limit=None,
     )
     timer_trigger.assert_called_once_with(
         map_syncer.DEFAULT_POLL_INTERVAL, ANY_SYNC_QUEUE
@@ -77,6 +78,7 @@ def test_main_all_args(mocker: MockerFixture) -> None:
         123,
         ANY_SYNC_QUEUE,
         "http://example.com/health",
+        limit=None,
     )
     timer_trigger.assert_called_once_with(456, ANY_SYNC_QUEUE)
     mqtt_trigger.assert_called_once_with(
@@ -130,6 +132,26 @@ def test_fetch_live_maps_parsing(httpserver: HTTPServer) -> None:
     ]
     assert live_maps == excepted_live_maps
 
+def test_fetch_live_maps_limit(httpserver: HTTPServer) -> None:
+    response: List[Dict[str, str]] = [
+        {
+            "springName": f"Map {i}",
+            "fileName": f"map{i}.sd7",
+            "downloadURL": f"http://example.com/map{i}.sd7",
+            "md5": "1234567890abcdef1234567890abcdef",
+        }
+        for i in range(1, 10)
+    ]
+    print(response)
+    httpserver.expect_request(
+        "/live_maps.json", headers={"Cache-Control": "no-cache"}
+    ).respond_with_json(response)
+    live_maps = map_syncer.fetch_live_maps(
+        cast(str, httpserver.url_for("/live_maps.json")),
+        limit=2
+    )
+    expected_names = ["Map 1", "Map 2"]
+    assert [m.spring_name for m in live_maps] == expected_names
 
 def test_download_file(httpserver: HTTPServer, fs: FakeFilesystem) -> None:
     httpserver.expect_request("/map1.sd7").respond_with_data(b"map1contents")
